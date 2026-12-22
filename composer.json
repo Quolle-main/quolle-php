@@ -1,6 +1,6 @@
 {
     "name": "quolle/quolle-php",
-    "description": "Official PHP SDK for the Quolle email API",
+    "description": "Official PHP SDK for the Quolle email API: sending, contacts, campaigns and automations",
     "type": "library",
     "license": "MIT",
     "keywords": [
@@ -8,7 +8,10 @@
         "email",
         "transactional",
         "smtp",
-        "api"
+        "api",
+        "marketing",
+        "campaigns",
+        "contacts"
     ],
     "homepage": "https://quolle.com",
     "require": {
