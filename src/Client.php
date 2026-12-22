@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace Quolle;
 
 use Quolle\Resource\ApiKeys;
+use Quolle\Resource\Automations;
+use Quolle\Resource\Blocklist;
+use Quolle\Resource\Campaigns;
+use Quolle\Resource\Contacts;
 use Quolle\Resource\Domains;
 use Quolle\Resource\Emails;
+use Quolle\Resource\Segments;
+use Quolle\Resource\Suppressions;
+use Quolle\Resource\Templates;
+use Quolle\Resource\Topics;
 use Quolle\Resource\Webhooks;
 
 /**
@@ -25,7 +33,7 @@ use Quolle\Resource\Webhooks;
  */
 class Client
 {
-    public const VERSION = '1.2.0';
+    public const VERSION = '1.3.0';
     private const DEFAULT_BASE_URL = 'https://api.quolle.com';
 
     private string $apiKey;
@@ -55,6 +63,30 @@ class Client
     /** API keys (needs a full-access key). */
     public ApiKeys $apiKeys;
 
+    /** Contacts on lists, and CSV import. Lists are `$quolle->contacts->lists`. */
+    public Contacts $contacts;
+
+    /** Saved audience rules. */
+    public Segments $segments;
+
+    /** Kinds of mail a contact can opt out of one at a time. */
+    public Topics $topics;
+
+    /** Addresses Quolle won't mail. */
+    public Suppressions $suppressions;
+
+    /** Addresses and domains you never want to mail. */
+    public Blocklist $blocklist;
+
+    /** Marketing campaigns (the API's `/v1/broadcasts`). */
+    public Campaigns $campaigns;
+
+    /** Automations: a trigger, then emails, waits and branches. */
+    public Automations $automations;
+
+    /** Email templates. */
+    public Templates $templates;
+
     /**
      * @param string|null $apiKey  Your API key (starts with `qle_`). Falls back to the
      *                             QUOLLE_API_KEY environment variable.
@@ -76,6 +108,32 @@ class Client
         $this->webhooks = new Webhooks($this);
         $this->domains = new Domains($this);
         $this->apiKeys = new ApiKeys($this);
+        $this->contacts = new Contacts($this);
+        $this->segments = new Segments($this);
+        $this->topics = new Topics($this);
+        $this->suppressions = new Suppressions($this);
+        $this->blocklist = new Blocklist($this);
+        $this->campaigns = new Campaigns($this);
+        $this->automations = new Automations($this);
+        $this->templates = new Templates($this);
+    }
+
+    /**
+     * A path with a query string. `null` values are left out; booleans are
+     * sent as `true` / `false`.
+     *
+     * @param array<string,mixed> $query
+     */
+    public static function withQuery(string $path, array $query): string
+    {
+        $params = [];
+        foreach ($query as $name => $value) {
+            if ($value === null) {
+                continue;
+            }
+            $params[$name] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+        }
+        return $params === [] ? $path : $path . '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     }
 
     /**
@@ -88,15 +146,46 @@ class Client
      */
     public function request(string $method, string $path, ?array $body = null, array $headers = []): array
     {
+        return $this->call($method, $path, ['json' => $body, 'headers' => $headers]);
+    }
+
+    /**
+     * A request to any API path, with the same retries and errors as every
+     * other call.
+     *
+     * Options:
+     * - `json`: the body, sent as JSON.
+     * - `form`: a multipart body instead: field => string, or a file as
+     *   `['content' => …, 'filename' => …, 'type' => …]`.
+     * - `query`: query-string parameters (see withQuery()).
+     * - `headers`: extra request headers.
+     * - `response`: `'text'` returns the raw body (e.g. CSV) instead of decoded JSON.
+     *
+     * @param array{json?:array<string,mixed>|null,form?:array<string,mixed>,query?:array<string,mixed>,headers?:array<string,string>,response?:string} $options
+     * @return mixed
+     * @throws QuolleException
+     */
+    public function call(string $method, string $path, array $options = [])
+    {
+        $body = $options['json'] ?? null;
+        $form = $options['form'] ?? null;
+        $headers = $options['headers'] ?? [];
+        $asText = ($options['response'] ?? 'json') === 'text';
+        if (isset($options['query'])) {
+            $path = self::withQuery($path, $options['query']);
+        }
         $url = $this->baseUrl . $path;
         $method = strtoupper($method);
 
         $requestHeaders = [
             'Authorization: Bearer ' . $this->apiKey,
-            'Content-Type: application/json',
-            'Accept: application/json',
+            'Accept: ' . ($asText ? 'text/csv, text/plain, */*' : 'application/json'),
             'User-Agent: quolle-php/' . self::VERSION,
         ];
+        // A multipart body gets its Content-Type, boundary included, from curl.
+        if ($form === null) {
+            $requestHeaders[] = 'Content-Type: application/json';
+        }
         foreach ($headers as $name => $value) {
             $requestHeaders[] = "$name: $value";
         }
@@ -117,7 +206,9 @@ class Client
                 CURLOPT_HTTPHEADER => $requestHeaders,
                 CURLOPT_TIMEOUT => $this->timeout,
             ]);
-            if ($body !== null) {
+            if ($form !== null) {
+                curl_setopt($ch, CURLOPT_POSTFIELDS, self::multipart($form));
+            } elseif ($body !== null) {
                 curl_setopt($ch, CURLOPT_POSTFIELDS, self::encode($body));
             }
 
@@ -161,6 +252,9 @@ class Client
                 throw $lastException;
             }
 
+            if ($asText) {
+                return $raw;
+            }
             if (!$isJson) {
                 // A 2xx that isn't JSON (a proxy page, a truncated body) is an
                 // error, not an empty success.
@@ -177,39 +271,59 @@ class Client
     }
 
     /** Fields the API expects as JSON objects, which PHP encodes `[]` when empty. */
-    private const OBJECT_FIELDS = ['variables', 'metadata'];
+    private const OBJECT_FIELDS = ['variables', 'metadata', 'rule', 'config', 'payload', 'layout'];
 
     /**
      * JSON-encode a request body. Empty maps go out as `{}` (an empty PHP array
-     * would encode as `[]`, which the API rejects), and an encoding failure
+     * would encode as `[]`, which the API rejects) at any depth, so a batch's
+     * emails and an automation's steps are covered too. An encoding failure
      * (invalid UTF-8, say) raises instead of silently sending `false`.
      *
      * @param mixed $body
      */
     private static function encode($body): string
     {
-        $normalise = static function (array $email): array {
-            foreach (self::OBJECT_FIELDS as $field) {
-                if (array_key_exists($field, $email) && $email[$field] === []) {
-                    $email[$field] = new \stdClass();
+        $normalise = static function (array $value) use (&$normalise): array {
+            foreach ($value as $key => $item) {
+                if (is_string($key) && $item === [] && in_array($key, self::OBJECT_FIELDS, true)) {
+                    $value[$key] = new \stdClass();
+                } elseif (is_array($item)) {
+                    $value[$key] = $normalise($item);
                 }
             }
-            return $email;
+            return $value;
         };
         if (is_array($body)) {
             $body = $normalise($body);
-            if (isset($body['emails']) && is_array($body['emails'])) {
-                $body['emails'] = array_map(
-                    static fn ($e) => is_array($e) ? $normalise($e) : $e,
-                    $body['emails']
-                );
-            }
         }
         try {
             return json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         } catch (\JsonException $e) {
             throw new QuolleException('Could not encode the request as JSON: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * A multipart body for curl: strings as fields, `['content' => …]` as files.
+     *
+     * @param array<string,mixed> $form
+     * @return array<string,mixed>
+     */
+    private static function multipart(array $form): array
+    {
+        $fields = [];
+        foreach ($form as $name => $value) {
+            if (is_array($value)) {
+                $fields[$name] = new \CURLStringFile(
+                    (string) $value['content'],
+                    (string) ($value['filename'] ?? 'file'),
+                    (string) ($value['type'] ?? 'application/octet-stream')
+                );
+            } elseif ($value !== null) {
+                $fields[$name] = (string) $value;
+            }
+        }
+        return $fields;
     }
 
     /** Parse a Retry-After header (seconds) from a raw header block. */

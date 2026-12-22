@@ -190,6 +190,119 @@ foreach ($quolle->webhooks->deliveries($hook['id'], ['status' => 'failed']) as $
     $quolle->webhooks->redeliver($hook['id'], $d['id']);
 }
 $newSecret = $quolle->webhooks->rotateSecret($hook['id'])['secret'];
+
+// Tracking
+$quolle->domains->setTracking($created['domain']['id'], true);
+$quolle->domains->setTrackingDomain($created['domain']['id'], 'links.example.com');  // then verifyTrackingDomain()
+```
+
+## Contacts and lists
+
+Everything from here on also needs a full-access key. As with sending, parameters are arrays with the API's own field names.
+
+```php
+$list = $quolle->contacts->lists->create('Newsletter');
+$quolle->contacts->lists->update($list['id'], ['doubleOptIn' => true, 'doubleOptInFrom' => 'Acme <hello@mail.example.com>']);
+
+$quolle->contacts->create($list['id'], ['email' => 'ada@example.com', 'firstName' => 'Ada', 'metadata' => ['plan' => 'pro']]);
+$page = $quolle->contacts->list($list['id'], ['page' => 1, 'limit' => 100]);   // $page['contacts'], $page['pagination']
+
+// Import a CSV. `consent` says how these people agreed to hear from you, and is
+// required: bought, rented or scraped lists can't be imported. Extra columns
+// become custom fields.
+$result = $quolle->contacts->import($list['id'], [
+    'file'    => 'customers.csv',   // or 'csv' => $contents
+    'consent' => 'customers',       // signup_form | customers | event | other_opt_in
+    'typos'   => 'fix',             // gamil.com -> gmail.com (default: skip them)
+]);
+echo $result['message'];
+
+// A sign-up form for your website
+$form = $quolle->contacts->lists->setSignupForm($list['id'], ['enabled' => true, 'origins' => ['https://example.com']]);
+echo $form['embedHtml'];
+```
+
+Segments, topics, suppressions and the blocklist work the same way:
+
+```php
+$pro = $quolle->segments->create('Pro', [/* see $quolle->segments->fields() */]);
+$quolle->segments->preview($pro['rule']);               // ['total' => …, 'sample' => […]]
+
+$quolle->topics->create(['name' => 'Product news']);    // kinds of mail a contact can opt out of
+$quolle->suppressions->create('bounced@example.com');
+$quolle->blocklist->create('competitor.example');       // an address or a whole domain
+```
+
+## Campaigns
+
+Marketing campaigns to a list (the API's `/v1/broadcasts`). They need a marketing plan and an approved account. Unsubscribed, bounced and complained addresses, and topic opt-outs, are left out automatically.
+
+```php
+$draft = ['listId' => $list['id'], 'from' => 'Acme <news@mail.example.com>', 'subject' => 'Hi {{firstName}}', 'html' => '<p>…</p>'];
+
+$check = $quolle->campaigns->preflight($draft);                      // $check['ok'], $check['issues']
+$reach = $quolle->campaigns->preview(['listId' => $list['id'], 'segmentId' => $pro['id']]);
+$quolle->campaigns->test($draft + ['to' => 'me@example.com']);
+
+$sent = $quolle->campaigns->create(
+    $draft + ['segmentId' => $pro['id'], 'scheduledAt' => '2027-01-05T09:00:00Z'],
+    ['idempotency_key' => 'jan-newsletter']                          // a retry can't send it twice
+);
+
+$campaign = $quolle->campaigns->get($sent['id']);                    // stats, dispatch, recipients
+$csv = $quolle->campaigns->exportRecipients($sent['id'], ['filter' => 'not_opened']);
+$quolle->campaigns->cancel($sent['id']);
+```
+
+## Automations
+
+```php
+$sender = 'Acme <hello@mail.example.com>';
+$welcome = $quolle->automations->create([
+    'name' => 'Welcome series',
+    'steps' => [
+        ['key' => 'start', 'type' => 'trigger', 'config' => ['on' => 'list', 'listId' => $list['id']]],  // or on: event / date
+        ['key' => 'hello', 'type' => 'send_email', 'config' => ['template' => 'welcome', 'from' => $sender]],
+        ['key' => 'wait', 'type' => 'delay', 'config' => ['duration' => '2d']],
+        ['key' => 'tips', 'type' => 'send_email', 'config' => ['template' => 'getting-started', 'from' => $sender]],
+    ],
+    'connections' => [
+        ['from' => 'start', 'to' => 'hello'],
+        ['from' => 'hello', 'to' => 'wait'],
+        ['from' => 'wait', 'to' => 'tips'],
+    ],
+]);
+$quolle->automations->test($welcome['id'], ['email' => 'me@example.com', 'sendToMe' => true]);
+$quolle->automations->enable($welcome['id']);
+
+$running = $quolle->automations->runs($welcome['id'], ['status' => 'running']);
+$quolle->automations->disable($welcome['id']);   // runs in progress finish
+```
+
+Step types: `trigger`, `delay`, `send_email`, `condition`, `wait_for_event`, `contact_update`, `contact_delete`, `add_to_topic`, `add_to_list` and `webhook`. For the more involved ones (conditions, webhooks), build the automation in the dashboard and `get()` it to see the config it uses.
+
+## Templates
+
+```php
+$quolle->templates->create([
+    'slug'    => 'welcome',
+    'name'    => 'Welcome',
+    'subject' => 'Welcome, {{name}}',
+    'body'    => '<p>Hi {{name}}, thanks for joining.</p>',   // Handlebars, checked when saved
+]);
+$quolle->emails->send(['from' => 'Acme <hello@mail.example.com>', 'to' => 'ada@example.com', 'template' => 'welcome', 'variables' => ['name' => 'Ada']]);
+
+$templates = array_values(array_filter($quolle->templates->list(), fn ($t) => $t['slug'] === 'welcome'));
+$quolle->templates->update($templates[0]['id'], ['subject' => 'Welcome aboard, {{name}}']);
+$history = $quolle->templates->versions($templates[0]['id']);
+```
+
+## Anything else
+
+`$quolle->call($method, $path, $options)` reaches any API route with the same authentication, retries and errors:
+
+```php
+$usage = $quolle->call('GET', '/v1/usage');
 ```
 
 ## Automatic retries

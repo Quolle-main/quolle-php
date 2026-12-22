@@ -1,0 +1,246 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Quolle\Tests;
+
+use PHPUnit\Framework\TestCase;
+use Quolle\Client;
+use Quolle\QuolleException;
+
+/** Records every JSON request; returns one canned body for all of them. */
+class Recorder extends Client
+{
+    /** @var array<int,array{line:string,body:array<string,mixed>|null,headers:array<string,string>}> */
+    public array $calls = [];
+
+    public function __construct()
+    {
+        parent::__construct('qle_test');
+    }
+
+    public function request(string $method, string $path, ?array $body = null, array $headers = []): array
+    {
+        $this->calls[] = ['line' => "$method $path", 'body' => $body, 'headers' => $headers];
+        return [
+            'lists' => [['id' => 'l1', 'contactCount' => 3]], 'segments' => [], 'topics' => [],
+            'broadcasts' => [['id' => 'b1']], 'runs' => [['id' => 'run1']], 'templates' => [],
+            'template' => ['id' => 'tp1', 'slug' => 'welcome'], 'versions' => [['id' => 'v1']],
+            'version' => ['id' => 'v1', 'body' => '<p/>'],
+        ];
+    }
+
+    /** @return array<int,string> */
+    public function lines(): array
+    {
+        return array_column($this->calls, 'line');
+    }
+}
+
+/** Contacts, segments, topics, suppressions, blocklist, campaigns, automations, templates, domain tracking. */
+class ResourcesTest extends TestCase
+{
+    public function testContactsAndLists(): void
+    {
+        $q = new Recorder();
+        $this->assertSame(3, $q->contacts->lists->list()[0]['contactCount']);
+        $q->contacts->lists->create('Newsletter');
+        $q->contacts->lists->update('l1', ['doubleOptIn' => true, 'doubleOptInRedirect' => null]);
+        $q->contacts->lists->signupForm('l1');
+        $q->contacts->lists->setSignupForm('l1', ['enabled' => true, 'origins' => ['https://acme.com']]);
+        $q->contacts->lists->remove('l1');
+        $q->contacts->list('l1', ['page' => 2, 'limit' => 50]);
+        $q->contacts->create('l1', ['email' => 'a@acme.com', 'firstName' => 'Ada', 'metadata' => ['plan' => 'pro']]);
+        $q->contacts->remove('l1', 'c1');
+        $q->contacts->resendConfirmation('l1', 'c1');
+        $this->assertSame([
+            'GET /v1/contacts/lists',
+            'POST /v1/contacts/lists',
+            'PATCH /v1/contacts/lists/l1',
+            'GET /v1/contacts/lists/l1/signup-form',
+            'PUT /v1/contacts/lists/l1/signup-form',
+            'DELETE /v1/contacts/lists/l1',
+            'GET /v1/contacts/l1?page=2&limit=50',
+            'POST /v1/contacts/l1',
+            'DELETE /v1/contacts/l1/c1',
+            'POST /v1/contacts/l1/c1/resend-confirmation',
+        ], $q->lines());
+        $this->assertSame(['name' => 'Newsletter'], $q->calls[1]['body']);
+        $this->assertSame(['doubleOptIn' => true, 'doubleOptInRedirect' => null], $q->calls[2]['body']);
+    }
+
+    public function testSegmentsTopicsSuppressionsBlocklist(): void
+    {
+        $q = new Recorder();
+        $rule = ['all' => [['field' => 'metadata.plan', 'op' => 'eq', 'value' => 'pro']]];
+        $q->segments->list();
+        $q->segments->create('Pro', $rule);
+        $q->segments->update('s1', 'Pro users', $rule);
+        $q->segments->fields();
+        $q->segments->preview($rule);
+        $q->segments->contacts('s1', ['limit' => 10]);
+        $q->segments->remove('s1');
+        $q->topics->list(['includeArchived' => true]);
+        $q->topics->create(['name' => 'Offers']);
+        $q->topics->update('t1', ['archived' => true]);
+        $q->topics->optOuts('t1');
+        $q->topics->remove('t1');
+        $q->suppressions->list(['reason' => 'bounce', 'limit' => 20, 'email' => null]);
+        $q->suppressions->create('x@acme.com');
+        $q->suppressions->remove('x+tag@acme.com');
+        $q->blocklist->list();
+        $q->blocklist->create('spamtrap.example');
+        $q->blocklist->remove('b1');
+        $this->assertSame([
+            'GET /v1/segments',
+            'POST /v1/segments',
+            'PUT /v1/segments/s1',
+            'GET /v1/segments/fields',
+            'POST /v1/segments/preview',
+            'GET /v1/segments/s1/contacts?limit=10',
+            'DELETE /v1/segments/s1',
+            'GET /v1/topics?includeArchived=true',
+            'POST /v1/topics',
+            'PATCH /v1/topics/t1',
+            'GET /v1/topics/t1/opt-outs',
+            'DELETE /v1/topics/t1',
+            'GET /v1/suppressions?reason=bounce&limit=20',
+            'POST /v1/suppressions',
+            'DELETE /v1/suppressions/x%2Btag%40acme.com',
+            'GET /v1/blocklist',
+            'POST /v1/blocklist',
+            'DELETE /v1/blocklist/b1',
+        ], $q->lines());
+        $this->assertSame(['name' => 'Pro', 'rule' => $rule], $q->calls[1]['body']);
+        $this->assertSame(['rule' => $rule], $q->calls[4]['body']);
+        $this->assertSame(['pattern' => 'spamtrap.example'], $q->calls[16]['body']);
+    }
+
+    public function testCampaigns(): void
+    {
+        $q = new Recorder();
+        $draft = ['listId' => 'l1', 'from' => 'Acme <news@mail.acme.com>', 'subject' => 'Hi', 'html' => '<p>Hi</p>'];
+        $this->assertSame('b1', $q->campaigns->list()[0]['id']);
+        $q->campaigns->create($draft + ['segmentId' => 's1', 'scheduledAt' => '2027-01-05T09:00:00Z'], ['idempotency_key' => 'launch-1']);
+        $q->campaigns->get('b1');
+        $q->campaigns->cancel('b1');
+        $q->campaigns->preflight($draft);
+        $q->campaigns->preview(['listId' => 'l1', 'topicId' => null]);
+        $q->campaigns->test($draft + ['to' => 'me@acme.com']);
+        $q->campaigns->recipients('b1', ['filter' => 'not_opened', 'limit' => 200]);
+        $q->campaigns->recipient('b1', 'r1');
+        $q->campaigns->sendTimeInsights(['days' => 30, 'tz' => 'Africa/Lagos']);
+        $q->campaigns->planUsage();
+        $this->assertSame([
+            'GET /v1/broadcasts',
+            'POST /v1/broadcasts',
+            'GET /v1/broadcasts/b1',
+            'POST /v1/broadcasts/b1/cancel',
+            'POST /v1/broadcasts/preflight',
+            'POST /v1/broadcasts/preview',
+            'POST /v1/broadcasts/test',
+            'GET /v1/broadcasts/b1/recipients?filter=not_opened&limit=200',
+            'GET /v1/broadcasts/b1/recipients/r1',
+            'GET /v1/broadcasts/insights/send-time?days=30&tz=Africa%2FLagos',
+            'GET /v1/broadcasts/plan/usage',
+        ], $q->lines());
+        $this->assertSame(['Idempotency-Key' => 'launch-1'], $q->calls[1]['headers']);
+        $this->assertSame([], $q->calls[4]['headers']);
+        $this->assertSame('s1', $q->calls[1]['body']['segmentId']);
+        $this->assertSame('me@acme.com', $q->calls[6]['body']['to']);
+    }
+
+    public function testAutomations(): void
+    {
+        $q = new Recorder();
+        $graph = [
+            'name' => 'Welcome',
+            'steps' => [
+                ['key' => 't', 'type' => 'trigger', 'config' => ['on' => 'list', 'listId' => 'l1']],
+                ['key' => 'e', 'type' => 'send_email', 'config' => ['template' => 'welcome', 'from' => 'a@mail.acme.com']],
+            ],
+            'connections' => [['from' => 't', 'to' => 'e']],
+        ];
+        $q->automations->list();
+        $q->automations->create($graph);
+        $q->automations->get('a1');
+        $q->automations->update('a1', ['name' => 'Welcome v2']);
+        $q->automations->enable('a1');
+        $q->automations->disable('a1');
+        $q->automations->duplicate('a1');
+        $this->assertSame('run1', $q->automations->runs('a1', ['status' => 'running'])[0]['id']);
+        $q->automations->stats('a1');
+        $q->automations->test('a1', ['email' => 'me@acme.com', 'sendToMe' => true]);
+        $q->automations->cancelRun('run1');
+        $q->automations->archive('a1');
+        $this->assertSame([
+            'GET /v1/automations',
+            'POST /v1/automations',
+            'GET /v1/automations/a1',
+            'PATCH /v1/automations/a1',
+            'POST /v1/automations/a1/enable',
+            'POST /v1/automations/a1/disable',
+            'POST /v1/automations/a1/duplicate',
+            'GET /v1/automations/a1/runs?status=running',
+            'GET /v1/automations/a1/stats',
+            'POST /v1/automations/a1/test',
+            'POST /v1/automations/runs/run1/cancel',
+            'POST /v1/automations/a1/archive',
+        ], $q->lines());
+        $this->assertSame($graph, $q->calls[1]['body']);
+    }
+
+    public function testTemplates(): void
+    {
+        $q = new Recorder();
+        $q->templates->list();
+        $this->assertSame('welcome', $q->templates->create(['slug' => 'welcome', 'name' => 'Welcome', 'subject' => 'Hi {{name}}', 'body' => '<p>Hi</p>'])['slug']);
+        $this->assertSame('tp1', $q->templates->get('tp1')['id']);
+        $q->templates->update('tp1', ['textBody' => null, 'layout' => null]);
+        $this->assertSame('v1', $q->templates->versions('tp1')[0]['id']);
+        $this->assertSame('<p/>', $q->templates->version('tp1', 'v1')['body']);
+        $q->templates->stats('tp1', ['from' => '2026-12-01']);
+        $q->templates->timeseries('tp1');
+        $q->templates->remove('tp1');
+        $this->assertSame([
+            'GET /v1/templates',
+            'POST /v1/templates',
+            'GET /v1/templates/tp1',
+            'PUT /v1/templates/tp1',
+            'GET /v1/templates/tp1/versions',
+            'GET /v1/templates/tp1/versions/v1',
+            'GET /v1/templates/tp1/stats?from=2026-12-01',
+            'GET /v1/templates/tp1/stats/timeseries',
+            'DELETE /v1/templates/tp1',
+        ], $q->lines());
+        $this->assertSame(['textBody' => null, 'layout' => null], $q->calls[3]['body']);
+    }
+
+    public function testDomainTracking(): void
+    {
+        $q = new Recorder();
+        $q->domains->status('d1');
+        $q->domains->setTracking('d1', false);
+        $q->domains->setTrackingDomain('d1', 'links.acme.com');
+        $q->domains->verifyTrackingDomain('d1');
+        $q->domains->removeTrackingDomain('d1');
+        $q->domains->shareRecords('d1', ['email' => 'it@acme.com']);
+        $this->assertSame([
+            'GET /v1/domains/d1/status',
+            'PATCH /v1/domains/d1/tracking',
+            'PUT /v1/domains/d1/tracking-domain',
+            'POST /v1/domains/d1/tracking-domain/verify',
+            'DELETE /v1/domains/d1/tracking-domain',
+            'POST /v1/domains/d1/share-records',
+        ], $q->lines());
+        $this->assertSame(['enabled' => false], $q->calls[1]['body']);
+        $this->assertSame(['trackingDomain' => 'links.acme.com'], $q->calls[2]['body']);
+    }
+
+    public function testImportNeedsAFileAndConsent(): void
+    {
+        $q = new Recorder();
+        $this->expectException(\InvalidArgumentException::class);
+        $q->contacts->import('l1', ['csv' => "email\na@acme.com\n"]);
+    }
+}

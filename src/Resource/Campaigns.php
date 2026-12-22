@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Quolle\Resource;
+
+use Quolle\Client;
+
+/**
+ * Marketing campaigns to a contact list (`$quolle->campaigns`); the API's
+ * `/v1/broadcasts` routes. They need a marketing plan and an approved account.
+ * Unsubscribed, bounced and complained addresses, and topic opt-outs, are left
+ * out automatically. Needs a full-access API key.
+ *
+ * A campaign is `listId`, `from`, `subject` and `html`, with optional `name`,
+ * `replyTo`, `topicId` and `segmentId`.
+ */
+class Campaigns
+{
+    private Client $client;
+
+    public function __construct(Client $client)
+    {
+        $this->client = $client;
+    }
+
+    /** @return array<int,array<string,mixed>> Campaigns, newest first, with delivery and engagement counts. */
+    public function list(): array
+    {
+        return $this->client->request('GET', '/v1/broadcasts')['broadcasts'] ?? [];
+    }
+
+    /**
+     * Send a campaign now, or at `scheduledAt` (ISO 8601). Pass an idempotency
+     * key so a retried call can't send it twice.
+     *
+     * @param array<string,mixed> $params
+     * @param array{idempotency_key?:string} $options
+     * @return array<string,mixed>
+     */
+    public function create(array $params, array $options = []): array
+    {
+        $headers = isset($options['idempotency_key']) ? ['Idempotency-Key' => $options['idempotency_key']] : [];
+        return $this->client->request('POST', '/v1/broadcasts', $params, $headers);
+    }
+
+    /** @return array<string,mixed> One campaign with its `stats`, `dispatch` and per-recipient activity. */
+    public function get(string $id): array
+    {
+        return $this->client->request('GET', '/v1/broadcasts/' . rawurlencode($id));
+    }
+
+    /** Cancel a draft, scheduled or sending campaign. `stopped` is how many won't be mailed. @return array<string,mixed> */
+    public function cancel(string $id): array
+    {
+        return $this->client->request('POST', '/v1/broadcasts/' . rawurlencode($id) . '/cancel');
+    }
+
+    /**
+     * Check a campaign before sending: `ok`, and `issues` such as an
+     * unverified From domain or an unknown merge tag.
+     *
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    public function preflight(array $params): array
+    {
+        return $this->client->request('POST', '/v1/broadcasts/preflight', $params);
+    }
+
+    /**
+     * How many people a campaign would actually reach (`recipientCount`, `sample`).
+     *
+     * @param array{listId:string,topicId?:string|null,segmentId?:string|null} $params
+     * @return array<string,mixed>
+     */
+    public function preview(array $params): array
+    {
+        return $this->client->request('POST', '/v1/broadcasts/preview', $params);
+    }
+
+    /**
+     * Send one test copy to `to` (an address on your account or team).
+     *
+     * @param array<string,mixed> $params The campaign, plus `to`.
+     * @return array<string,mixed>
+     */
+    public function test(array $params): array
+    {
+        return $this->client->request('POST', '/v1/broadcasts/test', $params);
+    }
+
+    /**
+     * A campaign's `recipients`, filtered (`all`, `delivered`, `opened`,
+     * `not_opened`, `clicked`, `bounced`, `unsubscribed`, `skipped`) and paged
+     * (default 100, at most 500).
+     *
+     * @param array{filter?:string,q?:string,cursor?:string,limit?:int} $params
+     * @return array<string,mixed>
+     */
+    public function recipients(string $id, array $params = []): array
+    {
+        return $this->client->request('GET', Client::withQuery('/v1/broadcasts/' . rawurlencode($id) . '/recipients', $params));
+    }
+
+    /** @return array<string,mixed> One recipient's activity on a campaign. */
+    public function recipient(string $id, string $recipientId): array
+    {
+        return $this->client->request('GET', '/v1/broadcasts/' . rawurlencode($id) . '/recipients/' . rawurlencode($recipientId));
+    }
+
+    /**
+     * A campaign's recipients as CSV text, e.g. `['filter' => 'not_opened']` for a resend list.
+     *
+     * @param array{filter?:string} $params
+     */
+    public function exportRecipients(string $id, array $params = []): string
+    {
+        return $this->client->call('GET', '/v1/broadcasts/' . rawurlencode($id) . '/recipients/export', [
+            'query' => $params,
+            'response' => 'text',
+        ]);
+    }
+
+    /**
+     * When your marketing mail gets opened, by day and hour, to choose a send time.
+     *
+     * @param array{campaignId?:string,days?:int,tz?:string} $params
+     * @return array<string,mixed>
+     */
+    public function sendTimeInsights(array $params = []): array
+    {
+        return $this->client->request('GET', Client::withQuery('/v1/broadcasts/insights/send-time', $params));
+    }
+
+    /** @return array<string,mixed> Marketing plan, contact and monthly send usage. */
+    public function planUsage(): array
+    {
+        return $this->client->request('GET', '/v1/broadcasts/plan/usage');
+    }
+}
