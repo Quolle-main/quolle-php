@@ -36,9 +36,14 @@ class Contacts
     }
 
     /**
-     * Add a contact to a list. An address already on the account is added to
-     * the list and returned with `duplicate: true`. `metadata` holds custom
-     * fields, usable in segments and merge tags.
+     * Add a contact to a list. `metadata` holds custom fields, usable in
+     * segments and merge tags.
+     *
+     * Returns the contact when the call added it (new, or an existing contact
+     * joining this list). An address already on this list is left as it is
+     * and comes back as `['duplicate' => true, 'contact' => [...]]`. A likely
+     * mistyped address (gamil.com) is still added, with a `warning` array:
+     * `code`, `message`, `suggestion`, `confidence`.
      *
      * @param array{email:string,firstName?:string,lastName?:string,metadata?:array<string,mixed>} $params
      * @return array<string,mixed>
