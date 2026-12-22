@@ -33,7 +33,7 @@ use Quolle\Resource\Webhooks;
  */
 class Client
 {
-    public const VERSION = '1.3.0';
+    public const VERSION = '1.3.1';
     private const DEFAULT_BASE_URL = 'https://api.quolle.com';
 
     private string $apiKey;
