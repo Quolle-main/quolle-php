@@ -33,7 +33,7 @@ use Quolle\Resource\Webhooks;
  */
 class Client
 {
-    public const VERSION = '1.3.1';
+    public const VERSION = '1.4.0';
     private const DEFAULT_BASE_URL = 'https://api.quolle.com';
 
     private string $apiKey;
@@ -159,7 +159,8 @@ class Client
      *   `['content' => …, 'filename' => …, 'type' => …]`.
      * - `query`: query-string parameters (see withQuery()).
      * - `headers`: extra request headers.
-     * - `response`: `'text'` returns the raw body (e.g. CSV) instead of decoded JSON.
+     * - `response`: `'text'` returns the raw body (e.g. CSV) instead of decoded JSON;
+     *   `'bytes'` the same for a binary body (e.g. a PDF), as a byte string.
      *
      * @param array{json?:array<string,mixed>|null,form?:array<string,mixed>,query?:array<string,mixed>,headers?:array<string,string>,response?:string} $options
      * @return mixed
@@ -170,7 +171,8 @@ class Client
         $body = $options['json'] ?? null;
         $form = $options['form'] ?? null;
         $headers = $options['headers'] ?? [];
-        $asText = ($options['response'] ?? 'json') === 'text';
+        $responseKind = $options['response'] ?? 'json';
+        $asText = $responseKind === 'text' || $responseKind === 'bytes';
         if (isset($options['query'])) {
             $path = self::withQuery($path, $options['query']);
         }
@@ -179,7 +181,7 @@ class Client
 
         $requestHeaders = [
             'Authorization: Bearer ' . $this->apiKey,
-            'Accept: ' . ($asText ? 'text/csv, text/plain, */*' : 'application/json'),
+            'Accept: ' . ($responseKind === 'bytes' ? '*/*' : ($asText ? 'text/csv, text/plain, */*' : 'application/json')),
             'User-Agent: quolle-php/' . self::VERSION,
         ];
         // A multipart body gets its Content-Type, boundary included, from curl.

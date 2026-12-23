@@ -54,9 +54,30 @@ class WireTest extends TestCase
         return new Client('qle_test', ['base_url' => 'http://127.0.0.1:' . self::$port, 'max_retries' => 0]);
     }
 
-    private function reply(int $status, string $type, string $body): void
+    private function reply(int $status, string $type, string $body, bool $binary = false): void
     {
-        file_put_contents(self::$dir . '/reply.json', json_encode([$status, $type, $body]));
+        file_put_contents(self::$dir . '/reply.json', json_encode([$status, $type, $binary ? base64_encode($body) : $body, $binary]));
+    }
+
+    public function testReportReturnsTheFileBytesUntouched(): void
+    {
+        $pdf = "%PDF-1.7\n\x00\xff\x10 binary";
+        $this->reply(200, 'application/pdf', $pdf, true);
+        $this->assertSame($pdf, $this->client()->campaigns->report('b1', ['format' => 'xlsx', 'tz' => 'Europe/London']));
+        $this->assertSame('/v1/broadcasts/b1/report?format=xlsx&tz=Europe%2FLondon', $this->seen()['uri']);
+        $this->assertSame('*/*', $this->seen()['accept']);
+    }
+
+    public function testARefusedResumeSaysWhy(): void
+    {
+        $this->reply(402, 'application/json', (string) json_encode(['code' => 'subscription_past_due', 'error' => 'Pay first']));
+        try {
+            $this->client()->campaigns->resume('b1');
+            $this->fail('expected a QuolleException');
+        } catch (QuolleException $e) {
+            $this->assertSame('subscription_past_due', $e->errorCode);
+            $this->assertSame(402, $e->statusCode);
+        }
     }
 
     /** @return array<string,mixed> */
