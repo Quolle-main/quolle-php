@@ -31,8 +31,9 @@ class Campaigns
     }
 
     /**
-     * Send a campaign now, or at `scheduledAt` (ISO 8601). Pass an idempotency
-     * key so a retried call can't send it twice.
+     * Send a campaign now, or at `scheduledAt` (ISO 8601). `templateId` records
+     * the saved template it started from (see fromTemplate()); the `html` passed
+     * is what's sent. Pass an idempotency key so a retried call can't send it twice.
      *
      * @param array<string,mixed> $params
      * @param array{idempotency_key?:string} $options
@@ -44,16 +45,74 @@ class Campaigns
         return $this->client->request('POST', '/v1/broadcasts', $params, $headers);
     }
 
-    /** @return array<string,mixed> One campaign with its `stats`, `dispatch` and per-recipient activity. */
+    /**
+     * One campaign with its `stats`, `dispatch` and per-recipient activity.
+     * `hold` (also on list()) says why a campaign is held, or why a due scheduled
+     * one is waiting: `['code', 'message', 'resumable']`, else null.
+     * `sourceTemplate` is the saved template it started from, if any.
+     *
+     * @return array<string,mixed>
+     */
     public function get(string $id): array
     {
         return $this->client->request('GET', '/v1/broadcasts/' . rawurlencode($id));
     }
 
-    /** Cancel a draft, scheduled or sending campaign. `stopped` is how many won't be mailed. @return array<string,mixed> */
+    /** Cancel a draft, scheduled, sending or held campaign. `stopped` is how many won't be mailed. @return array<string,mixed> */
     public function cancel(string $id): array
     {
         return $this->client->request('POST', '/v1/broadcasts/' . rawurlencode($id) . '/cancel');
+    }
+
+    /**
+     * Send the rest of a campaign your account stopped part-way (`hold['resumable']`):
+     * once the marketing plan is paid or upgraded, or the sending domain verifies
+     * again. The plan, limits and domain are checked again for everyone still
+     * waiting; if one still stands this throws QuolleException with that
+     * `$errorCode` (e.g. `subscription_past_due`). A campaign Quolle held throws
+     * 403: contact support, or cancel it.
+     *
+     * @return array{message:string,remaining:int}
+     */
+    public function resume(string $id): array
+    {
+        /** @var array{message:string,remaining:int} */
+        return $this->client->request('POST', '/v1/broadcasts/' . rawurlencode($id) . '/resume');
+    }
+
+    /** @return array<string,mixed> Which links readers clicked, most clicked first: `links`, `people`, `clicks`, `since`. */
+    public function links(string $id): array
+    {
+        return $this->client->request('GET', '/v1/broadcasts/' . rawurlencode($id) . '/links');
+    }
+
+    /**
+     * The campaign report as file bytes: a PDF, or an Excel workbook
+     * (`['format' => 'xlsx']`) that adds every recipient (up to 50,000). Times in
+     * `tz` (IANA, default Africa/Lagos). Limited to 30 reports an hour per account.
+     *
+     *     file_put_contents('report.pdf', $quolle->campaigns->report($id));
+     *
+     * @param array{format?:string,tz?:string} $params
+     */
+    public function report(string $id, array $params = []): string
+    {
+        return $this->client->call('GET', '/v1/broadcasts/' . rawurlencode($id) . '/report', [
+            'query' => $params,
+            'response' => 'bytes',
+        ]);
+    }
+
+    /**
+     * A saved template's subject and HTML (layout included), to start a campaign
+     * from. `unknownFields` lists merge tags no contact has. Pass its
+     * `templateId` to create() to record where it came from.
+     *
+     * @return array<string,mixed>
+     */
+    public function fromTemplate(string $templateId): array
+    {
+        return $this->client->request('GET', '/v1/broadcasts/from-template/' . rawurlencode($templateId));
     }
 
     /**

@@ -150,6 +150,22 @@ class ResourcesTest extends TestCase
         $this->assertSame('me@acme.com', $q->calls[6]['body']['to']);
     }
 
+    public function testHeldCampaignsLinksAndTemplates(): void
+    {
+        $q = new Recorder();
+        $q->campaigns->resume('b1');
+        $q->campaigns->links('b1');
+        $q->campaigns->fromTemplate('tpl 1');
+        $q->campaigns->create(['listId' => 'l1', 'from' => 'news@mail.acme.com', 'subject' => 'Hi', 'html' => '<p>Hi</p>', 'templateId' => 'tpl_1']);
+        $this->assertSame([
+            'POST /v1/broadcasts/b1/resume',
+            'GET /v1/broadcasts/b1/links',
+            'GET /v1/broadcasts/from-template/tpl%201',
+            'POST /v1/broadcasts',
+        ], $q->lines());
+        $this->assertSame('tpl_1', $q->calls[3]['body']['templateId']);
+    }
+
     public function testAutomations(): void
     {
         $q = new Recorder();
