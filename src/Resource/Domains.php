@@ -40,10 +40,18 @@ class Domains
         return $this->client->request('GET', '/v1/domains/' . rawurlencode($id))['domain'] ?? [];
     }
 
-    /** @return array<string,mixed> The DNS records to publish, and which are found. */
-    public function records(string $id): array
+    /**
+     * The DNS records to publish. With `['check' => true]` each record also
+     * carries its DNS `status` (ok, missing or wrong) and the value `found`.
+     * While another account holds the domain, the answer has a `claim` note.
+     *
+     * @param array{check?:bool} $params
+     * @return array<string,mixed>
+     */
+    public function records(string $id, array $params = []): array
     {
-        return $this->client->request('GET', '/v1/domains/' . rawurlencode($id) . '/records');
+        $query = !empty($params['check']) ? ['check' => 'true'] : [];
+        return $this->client->request('GET', Client::withQuery('/v1/domains/' . rawurlencode($id) . '/records', $query));
     }
 
     /** Check DNS again now instead of waiting for the next automatic check. @return array<string,mixed> */

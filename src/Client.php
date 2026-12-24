@@ -13,6 +13,7 @@ use Quolle\Resource\Domains;
 use Quolle\Resource\Emails;
 use Quolle\Resource\Segments;
 use Quolle\Resource\Suppressions;
+use Quolle\Resource\RequestLogs;
 use Quolle\Resource\Templates;
 use Quolle\Resource\Topics;
 use Quolle\Resource\Webhooks;
@@ -33,7 +34,7 @@ use Quolle\Resource\Webhooks;
  */
 class Client
 {
-    public const VERSION = '1.4.0';
+    public const VERSION = '1.5.0';
     private const DEFAULT_BASE_URL = 'https://api.quolle.com';
 
     private string $apiKey;
@@ -51,7 +52,7 @@ class Client
     /** A Retry-After longer than this means "not soon": throw instead of sleeping. */
     private const MAX_RETRY_WAIT_SECONDS = 60;
 
-    /** Email operations (send, sendBatch, get, cancel). */
+    /** Email operations (send, sendBatch, get, cancel, reschedule, attachments, share). */
     public Emails $emails;
 
     /** Webhook signature verification and endpoint management. */
@@ -63,7 +64,7 @@ class Client
     /** API keys (needs a full-access key). */
     public ApiKeys $apiKeys;
 
-    /** Contacts on lists, and CSV import. Lists are `$quolle->contacts->lists`. */
+    /** Contacts, by id or address. Lists are `$quolle->contacts->lists`. */
     public Contacts $contacts;
 
     /** Saved audience rules. */
@@ -86,6 +87,9 @@ class Client
 
     /** Email templates. */
     public Templates $templates;
+
+    /** Every request made with your API keys in the last 30 days. */
+    public RequestLogs $requestLogs;
 
     /**
      * @param string|null $apiKey  Your API key (starts with `qle_`). Falls back to the
@@ -116,6 +120,7 @@ class Client
         $this->campaigns = new Campaigns($this);
         $this->automations = new Automations($this);
         $this->templates = new Templates($this);
+        $this->requestLogs = new RequestLogs($this);
     }
 
     /**
@@ -273,7 +278,7 @@ class Client
     }
 
     /** Fields the API expects as JSON objects, which PHP encodes `[]` when empty. */
-    private const OBJECT_FIELDS = ['variables', 'metadata', 'rule', 'config', 'payload', 'layout'];
+    private const OBJECT_FIELDS = ['variables', 'metadata', 'rule', 'config', 'payload', 'layout', 'headers'];
 
     /**
      * JSON-encode a request body. Empty maps go out as `{}` (an empty PHP array
@@ -295,7 +300,10 @@ class Client
             }
             return $value;
         };
-        if (is_array($body)) {
+        if ($body === []) {
+            // A request body is always an object: `{}`, not `[]`.
+            $body = new \stdClass();
+        } elseif (is_array($body)) {
             $body = $normalise($body);
         }
         try {

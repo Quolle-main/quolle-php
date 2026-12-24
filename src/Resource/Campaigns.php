@@ -24,10 +24,85 @@ class Campaigns
         $this->client = $client;
     }
 
-    /** @return array<int,array<string,mixed>> Campaigns, newest first, with delivery and engagement counts. */
-    public function list(): array
+    /**
+     * Campaigns, newest first, with delivery and engagement counts (50 by
+     * default; listPage() also gives `has_more`).
+     *
+     * @param array{limit?:int,after?:string,before?:string} $params
+     * @return array<int,array<string,mixed>>
+     */
+    public function list(array $params = []): array
     {
-        return $this->client->request('GET', '/v1/broadcasts')['broadcasts'] ?? [];
+        return $this->listPage($params)['broadcasts'] ?? [];
+    }
+
+    /**
+     * One page: `broadcasts` and `has_more`. `limit` up to 100; pass the last id
+     * as `after` for the next page.
+     *
+     * @param array{limit?:int,after?:string,before?:string} $params
+     * @return array<string,mixed>
+     */
+    public function listPage(array $params = []): array
+    {
+        return $this->client->request('GET', Client::withQuery('/v1/broadcasts', $params));
+    }
+
+    /**
+     * Save a campaign without sending it. Every field is optional (name, listId,
+     * from, replyTo, subject, html, topicId, segmentId, templateId); send it
+     * later with sendDraft(). get($id)['draft'] reads it back.
+     *
+     * @param array<string,mixed> $params
+     * @param array{idempotency_key?:string} $options
+     * @return array<string,mixed>
+     */
+    public function createDraft(array $params = [], array $options = []): array
+    {
+        $headers = isset($options['idempotency_key']) ? ['Idempotency-Key' => $options['idempotency_key']] : [];
+        return $this->client->request('POST', '/v1/broadcasts/drafts', $params, $headers)['draft'] ?? [];
+    }
+
+    /**
+     * Change a draft: only the fields given; null clears one. 409 once it isn't a draft.
+     *
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    public function updateDraft(string $id, array $params): array
+    {
+        return $this->client->request('PATCH', '/v1/broadcasts/' . rawurlencode($id), $params)['draft'] ?? [];
+    }
+
+    /** Copy any campaign, sent or not, into a new draft. @return array<string,mixed> */
+    public function duplicate(string $id): array
+    {
+        return $this->client->request('POST', '/v1/broadcasts/' . rawurlencode($id) . '/duplicate')['draft'] ?? [];
+    }
+
+    /**
+     * Delete a draft. A campaign that was scheduled or sent keeps its history
+     * (409); cancel it instead.
+     *
+     * @return array<string,mixed> `{ id, deleted }`
+     */
+    public function deleteDraft(string $id): array
+    {
+        return $this->client->request('DELETE', '/v1/broadcasts/' . rawurlencode($id));
+    }
+
+    /**
+     * Send a draft now, or at `scheduledAt`. Same checks as create(); an
+     * incomplete draft gets 400 naming the missing `fields` and stays a draft.
+     *
+     * @param array{scheduledAt?:string} $params
+     * @param array{idempotency_key?:string} $options
+     * @return array<string,mixed>
+     */
+    public function sendDraft(string $id, array $params = [], array $options = []): array
+    {
+        $headers = isset($options['idempotency_key']) ? ['Idempotency-Key' => $options['idempotency_key']] : [];
+        return $this->client->request('POST', '/v1/broadcasts/' . rawurlencode($id) . '/send', $params, $headers);
     }
 
     /**

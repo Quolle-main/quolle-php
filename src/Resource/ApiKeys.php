@@ -37,6 +37,12 @@ class ApiKeys
         return $this->client->request('POST', '/v1/keys', $params);
     }
 
+    /** Rename a key. Only the name changes; the key keeps working. @return array<string,mixed> `{ id, name }` */
+    public function rename(string $id, string $name): array
+    {
+        return $this->client->request('PATCH', '/v1/keys/' . rawurlencode($id), ['name' => $name]);
+    }
+
     /** Revoke a key. Requests made with it fail from now on. @return array<string,mixed> */
     public function remove(string $id): array
     {
