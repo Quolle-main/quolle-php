@@ -40,6 +40,24 @@ $quolle->emails->send([
 ]);
 ```
 
+### Copies, reply-to and headers
+
+```php
+$quolle->emails->send([
+    'from'    => 'hello@mail.yourdomain.com',
+    'to'      => 'ada@example.com',
+    'cc'      => 'accounts@example.com',                // to + cc + bcc: at most 50 addresses
+    'bcc'     => ['audit@yourdomain.com'],
+    'replyTo' => ['support@yourdomain.com', 'ada.manager@yourdomain.com'],  // up to 10
+    'headers' => ['X-Entity-Ref-ID' => 'order-1042'],   // up to 12 of your own headers
+    'topicId' => 'topic_product_news',                  // skipped if the contact opted out of it
+    'subject' => 'Your order',
+    'html'    => '<p>…</p>',
+]);
+```
+
+`cc` and `bcc` aren't accepted by `sendBatch`.
+
 ### Templates
 
 ```php
@@ -117,6 +135,10 @@ $email = $quolle->emails->get('a1b2c3d4-...');
 echo $email['status']; // queued | sending | sent | delivered | bounced | failed
 
 $quolle->emails->cancel('a1b2c3d4-...'); // only while status == "scheduled"
+$quolle->emails->reschedule('a1b2c3d4-...', '2027-01-05T09:00:00Z'); // move it instead
+
+$files = $quolle->emails->attachments('a1b2c3d4-...');                  // names, types and sizes it carried
+$link = $quolle->emails->share('a1b2c3d4-...', ['expiresInHours' => 24]); // $link['url']: a view-only page
 ```
 
 ## Error handling
@@ -176,11 +198,17 @@ $quolle->domains->verify($created['domain']['id']);       // check DNS now
 foreach ($quolle->domains->list() as $d) {
     echo $d['domain'], ' ', $d['status'], PHP_EOL;
 }
+$quolle->domains->records($created['domain']['id'], ['check' => true]); // each record's DNS status, and what was found
 
 // API keys
 $new = $quolle->apiKeys->create(['name' => 'web app', 'scope' => 'sending', 'domains' => ['mail.example.com']]);
 echo $new['key'];                                           // shown once
+$quolle->apiKeys->rename($new['id'], 'web app (old)');
 $quolle->apiKeys->remove($new['id']);
+
+// Every request made with your keys in the last 30 days
+$page = $quolle->requestLogs->list(['status' => '4xx', 'limit' => 50]);     // $page['data'], $page['has_more']
+$older = $quolle->requestLogs->list(['after' => end($page['data'])['id']]);
 
 // Webhook endpoints
 $hook = $quolle->webhooks->create('https://example.com/hooks/quolle', ['email.delivered', 'email.bounced']);
@@ -222,6 +250,24 @@ $form = $quolle->contacts->lists->setSignupForm($list['id'], ['enabled' => true,
 echo $form['embedHtml'];
 ```
 
+A contact belongs to your account, once per address; lists group them. Methods that take a contact accept its id or its email address:
+
+```php
+$quolle->contacts->add(['email' => 'grace@example.com', 'listIds' => [$list['id']]]);  // or on no list at all
+$page = $quolle->contacts->listAll(['email' => 'example.com', 'limit' => 100]);     // then 'after' => <last id>
+$grace = $quolle->contacts->retrieve('grace@example.com');                          // with its lists and topic opt-outs
+$quolle->contacts->update($grace['id'], ['metadata' => ['plan' => 'pro', 'trial' => null]]); // merged; null removes a key
+$quolle->contacts->addToList($grace['id'], $otherList['id']);
+$quolle->contacts->removeFromList($grace['id'], $list['id']);
+$quolle->contacts->segments($grace['id']);                                          // segments it matches now
+$quolle->contacts->delete($grace['id']);                                            // off every list
+
+// Typed fields: a declared field's values must match its type
+$quolle->contacts->properties->create(['key' => 'renewsOn', 'type' => 'date', 'description' => 'Next renewal']);
+// Each CSV import and what came of it
+$imports = $quolle->contacts->imports->list()['imports'];
+```
+
 Segments, topics, suppressions and the blocklist work the same way:
 
 ```php
@@ -230,6 +276,8 @@ $quolle->segments->preview($pro['rule']);               // ['total' => …, 'sam
 
 $quolle->topics->create(['name' => 'Product news']);    // kinds of mail a contact can opt out of
 $quolle->suppressions->create('bounced@example.com');
+$quolle->suppressions->createMany(['a@example.com', 'b@example.com']);  // up to 100
+$result = $quolle->suppressions->removeMany(['a@example.com']);        // $result['failed'] says why
 $quolle->blocklist->create('competitor.example');       // an address or a whole domain
 ```
 
@@ -255,6 +303,21 @@ $links = $quolle->campaigns->links($sent['id'])['links'];             // what pe
 file_put_contents('report.pdf', $quolle->campaigns->report($sent['id']));   // or ['format' => 'xlsx']
 $quolle->campaigns->cancel($sent['id']);
 ```
+
+### Drafts
+
+Save a campaign and send it later. Every field is optional until you send:
+
+```php
+$d = $quolle->campaigns->createDraft(['name' => 'February promo', 'listId' => $list['id']]);
+$quolle->campaigns->updateDraft($d['id'], ['subject' => 'February offers', 'html' => '<p>…</p>', 'from' => 'Acme <news@mail.example.com>']);
+$quolle->campaigns->get($d['id'])['draft'];                        // the saved content
+$quolle->campaigns->sendDraft($d['id'], [], ['idempotency_key' => 'send-' . $d['id']]);  // or ['scheduledAt' => …]
+$copy = $quolle->campaigns->duplicate($sent['id']);               // any campaign, as a new draft
+$quolle->campaigns->deleteDraft($copy['id']);
+```
+
+A draft that's missing something gets a `400` from `sendDraft`, naming the fields, and stays a draft. `campaigns->list()` takes `limit`, `after` and `before`; `listPage()` also returns `has_more`.
 
 Start from a saved template: `$t = $quolle->campaigns->fromTemplate($templateId)` gives its subject and HTML (layout included), and `unknownFields` lists merge tags no contact has. Pass `'templateId' => $t['templateId']` to `create()` to record where it came from.
 
@@ -309,6 +372,10 @@ $quolle->emails->send(['from' => 'Acme <hello@mail.example.com>', 'to' => 'ada@e
 $templates = array_values(array_filter($quolle->templates->list(), fn ($t) => $t['slug'] === 'welcome'));
 $quolle->templates->update($templates[0]['id'], ['subject' => 'Welcome aboard, {{name}}']);
 $history = $quolle->templates->versions($templates[0]['id']);
+
+$copy = $quolle->templates->duplicate($templates[0]['id']);   // a draft copy, "welcome-copy"
+$quolle->templates->update($copy['id'], ['body' => '<p>…</p>']);
+$quolle->templates->publish($copy['id']);                     // drafts can't be sent until published
 ```
 
 ## Anything else

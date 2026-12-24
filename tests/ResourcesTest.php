@@ -259,4 +259,114 @@ class ResourcesTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $q->contacts->import('l1', ['csv' => "email\na@acme.com\n"]);
     }
+
+    public function testEmailAdditions(): void
+    {
+        $q = new Recorder();
+        $q->emails->send([
+            'from' => 'a@acme.com', 'to' => 'b@x.com', 'cc' => ['c@x.com'], 'bcc' => 'd@x.com',
+            'replyTo' => ['r1@acme.com', 'r2@acme.com'], 'headers' => ['X-Ref' => '1'], 'topicId' => 't1',
+            'subject' => 'Hi', 'html' => '<p>Hi</p>',
+        ]);
+        $q->emails->reschedule('e1', new \DateTimeImmutable('2027-01-02T03:04:05Z'));
+        $q->emails->attachments('e1');
+        $q->emails->share('e1', ['expiresInHours' => 4]);
+        $this->assertSame([
+            'POST /v1/emails/send',
+            'PATCH /v1/emails/e1',
+            'GET /v1/emails/e1/attachments',
+            'POST /v1/emails/e1/share',
+        ], $q->lines());
+        $this->assertSame(['X-Ref' => '1'], $q->calls[0]['body']['headers']);
+        $this->assertSame(['scheduledAt' => '2027-01-02T03:04:05+00:00'], $q->calls[1]['body']);
+        $this->assertSame(['expiresInHours' => 4], $q->calls[3]['body']);
+    }
+
+    public function testKeysTemplatesSuppressionsDomainsAdditions(): void
+    {
+        $q = new Recorder();
+        $q->apiKeys->rename('k1', 'Staging');
+        $this->assertSame('tp1', $q->templates->publish('tp1')['id']);
+        $q->templates->duplicate('tp1', ['slug' => 'welcome-v2']);
+        $q->suppressions->createMany(['a@x.com', 'b@x.com']);
+        $q->suppressions->removeMany(['a@x.com']);
+        $q->domains->records('d1');
+        $q->domains->records('d1', ['check' => true]);
+        $this->assertSame([
+            'PATCH /v1/keys/k1',
+            'POST /v1/templates/tp1/publish',
+            'POST /v1/templates/tp1/duplicate',
+            'POST /v1/suppressions/batch',
+            'POST /v1/suppressions/batch/remove',
+            'GET /v1/domains/d1/records',
+            'GET /v1/domains/d1/records?check=true',
+        ], $q->lines());
+        $this->assertSame(['name' => 'Staging'], $q->calls[0]['body']);
+        $this->assertSame(['emails' => ['a@x.com', 'b@x.com']], $q->calls[3]['body']);
+    }
+
+    public function testCampaignDraftsAndPaging(): void
+    {
+        $q = new Recorder();
+        $this->assertSame([['id' => 'b1']], $q->campaigns->list(['limit' => 10, 'after' => 'b0']));
+        $q->campaigns->createDraft(['name' => 'Feb', 'listId' => 'l1'], ['idempotency_key' => 'k-1']);
+        $q->campaigns->updateDraft('b1', ['subject' => 'Hello', 'segmentId' => null]);
+        $q->campaigns->duplicate('b1');
+        $q->campaigns->sendDraft('b1', ['scheduledAt' => '2027-01-02T09:00:00Z'], ['idempotency_key' => 'k-2']);
+        $q->campaigns->deleteDraft('b1');
+        $this->assertSame([
+            'GET /v1/broadcasts?limit=10&after=b0',
+            'POST /v1/broadcasts/drafts',
+            'PATCH /v1/broadcasts/b1',
+            'POST /v1/broadcasts/b1/duplicate',
+            'POST /v1/broadcasts/b1/send',
+            'DELETE /v1/broadcasts/b1',
+        ], $q->lines());
+        $this->assertSame(['Idempotency-Key' => 'k-1'], $q->calls[1]['headers']);
+        $this->assertSame(['subject' => 'Hello', 'segmentId' => null], $q->calls[2]['body']);
+        $this->assertSame(['Idempotency-Key' => 'k-2'], $q->calls[4]['headers']);
+    }
+
+    public function testAccountContactsPropertiesImportsRequestLogs(): void
+    {
+        $q = new Recorder();
+        $q->contacts->listAll(['email' => 'ada', 'unsubscribed' => false, 'limit' => 50]);
+        $q->contacts->retrieve('ada@x.com');
+        $q->contacts->add(['email' => 'ada@x.com', 'listIds' => ['l1', 'l2']]);
+        $q->contacts->update('c1', ['metadata' => ['plan' => null], 'unsubscribed' => true]);
+        $q->contacts->addToList('c1', 'l1');
+        $q->contacts->removeFromList('c1', 'l1');
+        $q->contacts->segments('c1');
+        $q->contacts->delete('c1');
+        $q->contacts->list('l1', ['after' => 'c9', 'limit' => 20]);
+        $q->contacts->properties->list();
+        $q->contacts->properties->create(['key' => 'plan', 'type' => 'string']);
+        $q->contacts->properties->update('p1', 'Billing plan');
+        $q->contacts->properties->remove('p1');
+        $q->contacts->imports->list(['limit' => 5]);
+        $q->contacts->imports->get('i1');
+        $q->requestLogs->list(['status' => '4xx', 'method' => 'POST', 'apiKeyId' => 'k1']);
+        $q->requestLogs->get('req1');
+        $this->assertSame([
+            'GET /v1/contacts?email=ada&unsubscribed=false&limit=50',
+            'GET /v1/contacts/ada%40x.com',
+            'POST /v1/contacts',
+            'PATCH /v1/contacts/c1',
+            'POST /v1/contacts/c1/lists/l1',
+            'DELETE /v1/contacts/c1/lists/l1',
+            'GET /v1/contacts/c1/segments',
+            'DELETE /v1/contacts/c1',
+            'GET /v1/contacts/l1?after=c9&limit=20',
+            'GET /v1/contacts/properties',
+            'POST /v1/contacts/properties',
+            'PATCH /v1/contacts/properties/p1',
+            'DELETE /v1/contacts/properties/p1',
+            'GET /v1/contacts/imports?limit=5',
+            'GET /v1/contacts/imports/i1',
+            'GET /v1/request-logs?status=4xx&method=POST&apiKeyId=k1',
+            'GET /v1/request-logs/req1',
+        ], $q->lines());
+        $this->assertSame(['email' => 'ada@x.com', 'listIds' => ['l1', 'l2']], $q->calls[2]['body']);
+        $this->assertSame(['description' => 'Billing plan'], $q->calls[11]['body']);
+    }
 }

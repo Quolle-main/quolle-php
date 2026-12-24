@@ -7,7 +7,10 @@ namespace Quolle\Resource;
 use Quolle\Client;
 
 /**
- * Contacts on lists (`$quolle->contacts`). Lists are `$quolle->contacts->lists`.
+ * Contacts (`$quolle->contacts`). A contact belongs to the account, once per
+ * address; lists group them. Lists are `$quolle->contacts->lists`, typed fields
+ * `$quolle->contacts->properties` and CSV import history `$quolle->contacts->imports`.
+ * Where a method takes `$ref`, pass the contact's id or its email address.
  * Needs a full-access API key.
  */
 class Contacts
@@ -17,17 +20,91 @@ class Contacts
     /** Contact lists. */
     public ContactLists $lists;
 
+    /** Typed contact fields. */
+    public ContactProperties $properties;
+
+    /** CSV import history. */
+    public ContactImports $imports;
+
     public function __construct(Client $client)
     {
         $this->client = $client;
         $this->lists = new ContactLists($client);
+        $this->properties = new ContactProperties($client);
+        $this->imports = new ContactImports($client);
     }
 
     /**
-     * One page of a list's contacts, newest first: `contacts` and `pagination`.
-     * Default 100 a page, at most 500.
+     * Every contact in the account: `contacts` and `has_more`, newest first (100
+     * by default, up to 500). `email` matches part of an address.
      *
-     * @param array{page?:int,limit?:int} $params
+     * @param array{email?:string,listId?:string,unsubscribed?:bool,limit?:int,after?:string,before?:string} $params
+     * @return array<string,mixed>
+     */
+    public function listAll(array $params = []): array
+    {
+        return $this->client->request('GET', Client::withQuery('/v1/contacts', $params));
+    }
+
+    /** One contact by id or address, with its `lists` and `optedOutOfTopics`. @return array<string,mixed> */
+    public function retrieve(string $ref): array
+    {
+        return $this->client->request('GET', '/v1/contacts/' . rawurlencode($ref))['contact'] ?? [];
+    }
+
+    /**
+     * Create a contact on no list, or on several (`listIds`, up to 20).
+     *
+     * @param array{email:string,firstName?:string,lastName?:string,phone?:string,metadata?:array<string,mixed>,listIds?:array<int,string>} $params
+     * @return array<string,mixed>
+     */
+    public function add(array $params): array
+    {
+        return $this->client->request('POST', '/v1/contacts', $params);
+    }
+
+    /**
+     * Change a contact. `metadata` is merged (null removes a key); `unsubscribed`
+     * can only be set to true.
+     *
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    public function update(string $ref, array $params): array
+    {
+        return $this->client->request('PATCH', '/v1/contacts/' . rawurlencode($ref), $params)['contact'] ?? [];
+    }
+
+    /** Delete a contact from the account (off every list). Its suppression record stays. @return array<string,mixed> */
+    public function delete(string $ref): array
+    {
+        return $this->client->request('DELETE', '/v1/contacts/' . rawurlencode($ref));
+    }
+
+    /** Put a contact on a list: `contactId`, `listId`, `added`. @return array<string,mixed> */
+    public function addToList(string $ref, string $listId): array
+    {
+        return $this->client->request('POST', '/v1/contacts/' . rawurlencode($ref) . '/lists/' . rawurlencode($listId));
+    }
+
+    /** Take a contact off a list. It stays in the account. @return array<string,mixed> */
+    public function removeFromList(string $ref, string $listId): array
+    {
+        return $this->client->request('DELETE', '/v1/contacts/' . rawurlencode($ref) . '/lists/' . rawurlencode($listId));
+    }
+
+    /** @return array<int,array<string,mixed>> The saved segments the contact matches now. */
+    public function segments(string $ref): array
+    {
+        return $this->client->request('GET', '/v1/contacts/' . rawurlencode($ref) . '/segments')['segments'] ?? [];
+    }
+
+    /**
+     * One page of a list's contacts, newest first: `contacts` and `pagination`
+     * (or `has_more` when paging with `after`/`before`). Default 100 a page,
+     * at most 500.
+     *
+     * @param array{page?:int,limit?:int,after?:string,before?:string} $params
      * @return array<string,mixed>
      */
     public function list(string $listId, array $params = []): array

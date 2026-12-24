@@ -146,6 +146,12 @@ class WireTest extends TestCase
 
         $q->contacts->create('l1', ['email' => 'a@acme.com', 'metadata' => []]);
         $this->assertSame('{"email":"a@acme.com","metadata":{}}', $this->seen()['raw']);
+
+        // A whole body with nothing in it is `{}` too: the API reads `[]` as invalid.
+        $q->campaigns->sendDraft('b1');
+        $this->assertSame('{}', $this->seen()['raw']);
+        $q->emails->share('e1');
+        $this->assertSame('{}', $this->seen()['raw']);
     }
 
     public function testExportErrorIsStillAQuolleError(): void

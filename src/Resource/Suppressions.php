@@ -37,6 +37,30 @@ class Suppressions
     }
 
     /**
+     * Suppress up to 100 addresses: `suppressed` and `data`. One already
+     * suppressed keeps its reason.
+     *
+     * @param array<int,string> $emails
+     * @return array<string,mixed>
+     */
+    public function createMany(array $emails): array
+    {
+        return $this->client->request('POST', '/v1/suppressions/batch', ['emails' => array_values($emails)]);
+    }
+
+    /**
+     * Remove up to 100 addresses, each by the same rules as remove(): `removed`,
+     * and `failed` with each address's `code` and `error`.
+     *
+     * @param array<int,string> $emails
+     * @return array<string,mixed>
+     */
+    public function removeMany(array $emails): array
+    {
+        return $this->client->request('POST', '/v1/suppressions/batch/remove', ['emails' => array_values($emails)]);
+    }
+
+    /**
      * Mail an address again. Refused for complaints and unsubscribes (only the
      * recipient can undo those) and limited for bounces.
      *

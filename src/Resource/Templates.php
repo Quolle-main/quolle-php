@@ -62,6 +62,24 @@ class Templates
         return $this->client->request('DELETE', '/v1/templates/' . rawurlencode($id));
     }
 
+    /** Publish a draft so it can be sent. Changes nothing else and writes no version. @return array<string,mixed> */
+    public function publish(string $id): array
+    {
+        return $this->client->request('POST', '/v1/templates/' . rawurlencode($id) . '/publish')['template'] ?? [];
+    }
+
+    /**
+     * Copy a template as a draft with its own history. `slug` defaults to the
+     * original's plus `-copy`, `name` to the original's plus "(copy)".
+     *
+     * @param array{slug?:string,name?:string} $params
+     * @return array<string,mixed>
+     */
+    public function duplicate(string $id, array $params = []): array
+    {
+        return $this->client->request('POST', '/v1/templates/' . rawurlencode($id) . '/duplicate', $params)['template'] ?? [];
+    }
+
     /** @return array<int,array<string,mixed>> Version history, newest first. */
     public function versions(string $id): array
     {
