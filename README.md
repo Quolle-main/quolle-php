@@ -331,6 +331,49 @@ $quolle->campaigns->resume($campaignId);   // re-checks the plan, limits and dom
 
 If a reason still stands, `resume()` throws a `QuolleException` whose `$errorCode` says which (e.g. `subscription_past_due`). A campaign Quolle held (spam complaints, bounces, a failed test batch) has `resumable` false: contact support, or `cancel()` it to skip the rest.
 
+## Offers and purchases
+
+Give every person in a campaign their own coupon code, tell Quolle about your orders, and each campaign's report shows what it earned.
+
+```php
+// Quolle makes a unique code per recipient: XMAS-7KQ2MP4D
+$offer = $quolle->offers->create([
+    'name' => 'Christmas gift',
+    'description' => '15% off your next order',
+    'kind' => 'generated',
+    'prefix' => 'XMAS',
+    'expiresAt' => '2026-12-31T23:59:59+01:00',
+])['offer'];
+
+// Or hand out your own codes, one per recipient
+$own = $quolle->offers->create(['name' => 'Free delivery', 'kind' => 'uploaded', 'codes' => ['SHIP-001', 'SHIP-002']])['offer'];
+$quolle->offers->uploadCodes($own['id'], $moreCodes);
+
+// Each recipient's email shows their code where you put {{offerCode}}
+$quolle->campaigns->create([
+    'listId' => $listId, 'from' => 'news@acme.com', 'subject' => 'A gift for you',
+    'html' => '<p>Your code: {{offerCode}}</p>', 'offerId' => $offer['id'],
+]);
+
+// At checkout
+$check = $quolle->offers->checkCode('XMAS-7KQ2MP4D');   // valid, reason, email, campaignId, ...
+if ($check['valid']) {
+    $quolle->offers->redeemCode($check['code'], ['orderId' => '1001']);
+}
+
+// Report each paid order. Safe to retry: the same orderId is recorded once.
+$r = $quolle->purchases->report([
+    'orderId' => '1001', 'email' => 'ada@example.com', 'amount' => 15000, 'currency' => 'NGN', 'code' => 'XMAS-7KQ2MP4D',
+]);
+echo $r['purchase']['campaignId'], ' ', $r['purchase']['attributedBy'];
+
+print_r($quolle->campaigns->get($campaignId)['revenue']);   // purchases, buyers, revenue per currency, conversionRate
+$quolle->purchases->list(['campaignId' => $campaignId]);
+$quolle->purchases->refund('1001');   // comes off revenue
+```
+
+A purchase counts for the campaign whose coupon code was used, otherwise for the last campaign the buyer clicked in the 7 days before buying.
+
 ## Automations
 
 ```php
