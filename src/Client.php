@@ -16,6 +16,8 @@ use Quolle\Resource\Suppressions;
 use Quolle\Resource\RequestLogs;
 use Quolle\Resource\Templates;
 use Quolle\Resource\Topics;
+use Quolle\Resource\Purchases;
+use Quolle\Resource\Offers;
 use Quolle\Resource\Webhooks;
 
 /**
@@ -34,7 +36,7 @@ use Quolle\Resource\Webhooks;
  */
 class Client
 {
-    public const VERSION = '1.5.0';
+    public const VERSION = '1.6.0';
     private const DEFAULT_BASE_URL = 'https://api.quolle.com';
 
     private string $apiKey;
@@ -72,6 +74,8 @@ class Client
 
     /** Kinds of mail a contact can opt out of one at a time. */
     public Topics $topics;
+    public Purchases $purchases;
+    public Offers $offers;
 
     /** Addresses Quolle won't mail. */
     public Suppressions $suppressions;
@@ -115,6 +119,8 @@ class Client
         $this->contacts = new Contacts($this);
         $this->segments = new Segments($this);
         $this->topics = new Topics($this);
+        $this->purchases = new Purchases($this);
+        $this->offers = new Offers($this);
         $this->suppressions = new Suppressions($this);
         $this->blocklist = new Blocklist($this);
         $this->campaigns = new Campaigns($this);

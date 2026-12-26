@@ -13,7 +13,8 @@ use Quolle\Client;
  * out automatically. Needs a full-access API key.
  *
  * A campaign is `listId`, `from`, `subject` and `html`, with optional `name`,
- * `replyTo`, `topicId` and `segmentId`.
+ * `replyTo`, `topicId`, `segmentId` and `offerId` (a coupon offer: each
+ * recipient gets their own code, shown where the message has `{{offerCode}}`).
  */
 class Campaigns
 {
@@ -50,7 +51,7 @@ class Campaigns
 
     /**
      * Save a campaign without sending it. Every field is optional (name, listId,
-     * from, replyTo, subject, html, topicId, segmentId, templateId); send it
+     * from, replyTo, subject, html, topicId, segmentId, templateId, offerId); send it
      * later with sendDraft(). get($id)['draft'] reads it back.
      *
      * @param array<string,mixed> $params
@@ -124,7 +125,9 @@ class Campaigns
      * One campaign with its `stats`, `dispatch` and per-recipient activity.
      * `hold` (also on list()) says why a campaign is held, or why a due scheduled
      * one is waiting: `['code', 'message', 'resumable']`, else null.
-     * `sourceTemplate` is the saved template it started from, if any.
+     * `sourceTemplate` is the saved template it started from, if any. `offer`
+     * is its coupon offer and `revenue` what it earned (`purchases`, `buyers`,
+     * `revenue` per currency, `conversionRate`, ...).
      *
      * @return array<string,mixed>
      */

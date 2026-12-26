@@ -27,6 +27,8 @@ class Recorder extends Client
             'broadcasts' => [['id' => 'b1']], 'runs' => [['id' => 'run1']], 'templates' => [],
             'template' => ['id' => 'tp1', 'slug' => 'welcome'], 'versions' => [['id' => 'v1']],
             'version' => ['id' => 'v1', 'body' => '<p/>'],
+            'data' => [['id' => 'x1']], 'has_more' => true, 'purchase' => ['orderId' => '1001'], 'duplicate' => false,
+            'offer' => ['id' => 'of_1'], 'code' => ['code' => 'XMAS-7KQ2MP4D', 'valid' => true],
         ];
     }
 
@@ -368,5 +370,53 @@ class ResourcesTest extends TestCase
         ], $q->lines());
         $this->assertSame(['email' => 'ada@x.com', 'listIds' => ['l1', 'l2']], $q->calls[2]['body']);
         $this->assertSame(['description' => 'Billing plan'], $q->calls[11]['body']);
+    }
+
+    public function testPurchases(): void
+    {
+        $q = new Recorder();
+        $r = $q->purchases->report(['orderId' => '1001', 'amount' => 15000, 'email' => 'ada@acme.com', 'code' => 'XMAS-7KQ2MP4D']);
+        $this->assertFalse($r['duplicate']);
+        $page = $q->purchases->list(['campaignId' => 'bc_1', 'limit' => 10]);
+        $this->assertTrue($page['has_more']);
+        $this->assertSame('x1', $page['data'][0]['id']);
+        $this->assertSame('1001', $q->purchases->get('order #7')['orderId']);
+        $q->purchases->refund('1001');
+        $this->assertSame([
+            'POST /v1/purchases',
+            'GET /v1/purchases?campaignId=bc_1&limit=10',
+            'GET /v1/purchases/order%20%237',
+            'POST /v1/purchases/1001/refund',
+        ], $q->lines());
+        $this->assertSame('XMAS-7KQ2MP4D', $q->calls[0]['body']['code']);
+    }
+
+    public function testOffers(): void
+    {
+        $q = new Recorder();
+        $q->offers->create(['name' => 'Xmas', 'kind' => 'generated', 'prefix' => 'XMAS']);
+        $this->assertSame('x1', $q->offers->list(['includeArchived' => true])[0]['id']);
+        $this->assertSame('of_1', $q->offers->get('of_1')['id']);
+        $q->offers->update('of_1', ['archived' => true, 'expiresAt' => null]);
+        $q->offers->uploadCodes('of_1', ['A1B2C3', 'D4E5F6']);
+        $this->assertTrue($q->offers->listCodes('of_1', ['status' => 'available', 'limit' => 100])['has_more']);
+        $this->assertTrue($q->offers->checkCode(' xmas-7kq2mp4d ')['valid']);
+        $q->offers->redeemCode('XMAS-7KQ2MP4D', ['orderId' => '1001']);
+        $q->campaigns->create(['listId' => 'l1', 'from' => 'a@acme.com', 'subject' => 'Gift', 'html' => '{{offerCode}}', 'offerId' => 'of_1']);
+        $this->assertSame([
+            'POST /v1/offers',
+            'GET /v1/offers?includeArchived=true',
+            'GET /v1/offers/of_1',
+            'PATCH /v1/offers/of_1',
+            'POST /v1/offers/of_1/codes',
+            'GET /v1/offers/of_1/codes?status=available&limit=100',
+            'GET /v1/offers/codes/xmas-7kq2mp4d',
+            'POST /v1/offers/codes/XMAS-7KQ2MP4D/redeem',
+            'POST /v1/broadcasts',
+        ], $q->lines());
+        $this->assertSame(['archived' => true, 'expiresAt' => null], $q->calls[3]['body']);
+        $this->assertSame(['codes' => ['A1B2C3', 'D4E5F6']], $q->calls[4]['body']);
+        $this->assertSame(['orderId' => '1001'], $q->calls[7]['body']);
+        $this->assertSame('of_1', $q->calls[8]['body']['offerId']);
     }
 }
